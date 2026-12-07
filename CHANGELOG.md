@@ -2,11 +2,21 @@
 
 ## Unreleased
 
+- Add opt-in scoped target bindings (`scope: "quote"` and `scope: "block"` with
+  explicit `start_marker`/`end_marker`) to source processing receipts so edits
+  outside a bound section in a live work ledger do not cause false target drift,
+  while edits inside the bound quote or block still trigger revalidation and
+  stale reverse-lookup status. Existing full-file bindings remain the default.
+- Recognize archived decision IDs in `DECISIONS-ARCHIVE.md` during relation
+  validation (`doctor`) and `trace` display without promoting archived entries
+  into active truth; genuinely unknown targets and symlinked archives still fail
+  validation.
+- Display live formal decision counts (status breakdown and optional archive
+  count) from `DECISIONS.md` in `flg status`.
 - Add explicit Resume `--query` for deterministic task-related decision recall,
   separately labelled non-current history and review-only reversal cues. Reuse
   existing source reviews without changing any formal judgment or project state.
   Default contexts remain unchanged; no new provider, hook or migration is added.
-
 - Add experimental, explicitly enabled local task continuation. Retain task
   identity across sessions, fence superseded execution attempts, preserve waits
   and check version-bound local artifacts without changing formal ledgers.

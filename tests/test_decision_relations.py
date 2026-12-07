@@ -286,3 +286,76 @@ def test_parser_accepts_only_explicit_legacy_conflict_labels():
     assert graph["D-002"]["conflicts_with"] == ["D-001"]
     assert graph["D-003"]["conflicts_with"] == ["D-001"]
     assert graph["D-004"]["conflicts_with"] == []
+
+
+def test_doctor_and_trace_recognize_archived_relation_targets(tmp_path):
+    old_cwd = _project(tmp_path)
+    try:
+        (tmp_path / "DECISIONS-ARCHIVE.md").write_text(
+            "# Archived Decisions\n\n"
+            "## D-001 | Early archived hypothesis\n\n"
+            "### 决策状态\nhypothesis\n\n"
+            "### 最终决策\nEarly exploratory scope.\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "DECISIONS.md").write_text(
+            "# Decisions\n\n"
+            "## D-002 | Active direction building on archived D-001\n\n"
+            "### 决策状态\nconfirmed\n\n"
+            "### 决策关系\n"
+            "- **支持决策:** D-001\n\n"
+            "### 最终决策\nAdopt the active direction.\n\n"
+            "### 决策理由\nRefined from archived early hypothesis.\n",
+            encoding="utf-8",
+        )
+        assert runner.invoke(app, ["reindex"]).exit_code == 0
+
+        doctor_ok = runner.invoke(app, ["doctor", "--strict"])
+        assert doctor_ok.exit_code == 0, doctor_ok.output
+        assert "Broken decision relations" in doctor_ok.output
+        assert "Archived relation refs" in doctor_ok.output
+        assert "unknown_target" not in doctor_ok.output
+
+        traced = runner.invoke(app, ["trace", "D-002"])
+        assert traced.exit_code == 0, traced.output
+        assert "D-001 (archived)" in traced.output
+
+        # A genuinely missing target must still fail doctor --strict.
+        ledger = (tmp_path / "DECISIONS.md").read_text(encoding="utf-8")
+        (tmp_path / "DECISIONS.md").write_text(
+            ledger.replace("- **支持决策:** D-001", "- **支持决策:** D-001, D-999"),
+            encoding="utf-8",
+        )
+        doctor_fail = runner.invoke(app, ["doctor", "--strict"])
+        assert doctor_fail.exit_code == 1
+        assert "D-002:supports:D-999:unknown_target" in doctor_fail.output
+        assert "D-001:unknown_target" not in doctor_fail.output
+    finally:
+        os.chdir(old_cwd)
+
+
+def test_symlinked_decisions_archive_is_ignored(tmp_path):
+    old_cwd = _project(tmp_path)
+    try:
+        external = tmp_path.parent / "external-archive.md"
+        external.write_text("# Archive\n\n## D-001 | Outside\n", encoding="utf-8")
+        archive_link = tmp_path / "DECISIONS-ARCHIVE.md"
+        try:
+            archive_link.symlink_to(external)
+        except OSError:
+            return
+        (tmp_path / "DECISIONS.md").write_text(
+            "# Decisions\n\n"
+            "## D-002 | Active\n\n"
+            "### 决策状态\nconfirmed\n\n"
+            "### 决策关系\n"
+            "- **支持决策:** D-001\n\n"
+            "### 最终决策\nActive decision.\n",
+            encoding="utf-8",
+        )
+        assert runner.invoke(app, ["reindex"]).exit_code == 0
+        result = runner.invoke(app, ["doctor", "--strict"])
+        assert result.exit_code == 1
+        assert "D-002:supports:D-001:unknown_target" in result.output
+    finally:
+        os.chdir(old_cwd)

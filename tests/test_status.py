@@ -182,3 +182,33 @@ def test_status_reports_pending_captures_separately_from_patches(tmp_path):
         assert "judgment review" in result.output
     finally:
         os.chdir(old_cwd)
+
+
+def test_status_reports_live_formal_decision_counts_and_archive(tmp_path):
+    old_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        assert runner.invoke(app, ["init", "Live Decision Status"]).exit_code == 0
+        (tmp_path / "DECISIONS.md").write_text(
+            "# Decisions\n\n"
+            "## D-002 | Keep local ledger\n\n"
+            "### Status\nconfirmed\n\n"
+            "### Final Decision\nKeep local ledger.\n\n"
+            "## D-003 | Evaluate optional adapter\n\n"
+            "### Status\nhypothesis；现存来源边界以本次审计补核为准\n\n"
+            "### Final Decision\nTest optional adapter.\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "DECISIONS-ARCHIVE.md").write_text(
+            "# Archived\n\n## D-001 | Old entry\n\n### Status\nhypothesis\n",
+            encoding="utf-8",
+        )
+
+        result = runner.invoke(app, ["status"])
+        assert result.exit_code == 0, result.output
+        assert "Formal decisions (DECISIONS.md): 2" in result.output
+        assert "confirmed=1" in result.output
+        assert "hypothesis=1" in result.output
+        assert "archived: 1" in result.output
+    finally:
+        os.chdir(old_cwd)

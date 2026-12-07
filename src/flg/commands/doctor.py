@@ -12,7 +12,11 @@ from ..core.current_action import inspect_action_temporal_contract
 from ..core.delivery import active_delivery_issues
 from ..core.evidence import rebuild_evidence_index, save_evidence_index, validate_project
 from ..core.files import is_flg_project
-from ..core.relations import validate_decision_relations
+from ..core.relations import (
+    archived_decision_relations,
+    load_archived_decision_ids,
+    validate_decision_relations,
+)
 from ..core.state import load_state
 from ..core.wiki import wiki_health_issues
 from ..core.work_view import work_view_health_issues
@@ -136,7 +140,15 @@ def doctor(
         if decisions_path.exists()
         else ""
     )
-    relation_issues = validate_decision_relations(decisions_content)
+    archived_ids = load_archived_decision_ids(root)
+    relation_issues = validate_decision_relations(
+        decisions_content,
+        archived_ids=archived_ids,
+    )
+    archived_relations = archived_decision_relations(
+        decisions_content,
+        archived_ids,
+    )
     identity = _runtime_identity(root)
     identity_issues = identity.get("issues", []) if identity else []
     state = load_state(root) or {}
@@ -217,6 +229,11 @@ def doctor(
         "Broken decision relations",
         str(len(relation_issues)),
     )
+    if archived_relations:
+        table.add_row(
+            "Archived relation refs",
+            str(len(archived_relations)),
+        )
     table.add_row("Legacy paths", str(len(report["legacy_paths"])))
     table.add_row(
         "Closed patches still pending",

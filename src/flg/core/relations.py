@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Final
 
 RELATION_TYPES: Final[tuple[str, ...]] = (
@@ -219,10 +220,64 @@ def incoming_relations(
     return incoming
 
 
-def validate_decision_relations(content: str) -> list[str]:
-    """Report broken explicit relations without mutating the ledger."""
+def load_archived_decision_ids(root: Path) -> set[str]:
+    """Read archived decision IDs from DECISIONS-ARCHIVE.md without reviving them."""
+    archive = root / "DECISIONS-ARCHIVE.md"
+    if archive.is_symlink() or not archive.is_file():
+        return set()
+    try:
+        resolved_root = root.resolve(strict=True)
+        resolved_archive = archive.resolve(strict=True)
+        if resolved_archive.parent != resolved_root:
+            return set()
+        content = resolved_archive.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return set()
+    return decision_ids(content)
+
+
+def _normalize_id_set(ids: Collection[str] | None) -> set[str]:
+    normalized: set[str] = set()
+    for item in ids or ():
+        canonical = normalize_decision_id(str(item))
+        if canonical:
+            normalized.add(canonical)
+    return normalized
+
+
+def archived_decision_relations(
+    content: str,
+    archived_ids: Collection[str],
+) -> list[str]:
+    """Return explicit relations that point to archived (non-active) decisions."""
+    archived = _normalize_id_set(archived_ids)
+    if not archived:
+        return []
+    graph, _ = _parse_decision_relations(content)
+    known_ids = set(graph)
+    refs: list[str] = []
+    for source in sorted(graph):
+        for relation in RELATION_TYPES:
+            for target in graph[source].get(relation, ()):
+                if target != source and target not in known_ids and target in archived:
+                    refs.append(f"{source}:{relation}:{target}:archived_target")
+    return refs
+
+
+def validate_decision_relations(
+    content: str,
+    archived_ids: Collection[str] | None = None,
+) -> list[str]:
+    """Report broken explicit relations without mutating the ledger.
+
+    When ``archived_ids`` is supplied (e.g. from ``DECISIONS-ARCHIVE.md``),
+    edges pointing to archived decisions are treated as valid historical
+    references rather than broken unknown targets; archived decisions are
+    never promoted into active project truth.
+    """
     graph, parse_issues = _parse_decision_relations(content)
     known_ids = set(graph)
+    archived = _normalize_id_set(archived_ids)
     issues = [issue.diagnostic() for issue in parse_issues]
 
     for source in sorted(graph):
@@ -230,7 +285,7 @@ def validate_decision_relations(content: str) -> list[str]:
             for target in graph[source].get(relation, ()):
                 if target == source:
                     issues.append(f"{source}:{relation}:{target}:self_relation")
-                elif target not in known_ids:
+                elif target not in known_ids and target not in archived:
                     issues.append(f"{source}:{relation}:{target}:unknown_target")
     return issues
 
