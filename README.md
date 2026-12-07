@@ -2,10 +2,10 @@
 
 [English](./README.md) | [简体中文](./README.zh-CN.md)
 
-> A local project-state context engine for people who use multiple AI hosts and
-> models on rationale-heavy, non-coding work.
+> A local-first project-state context engine for people who use multiple AI hosts
+> and models on rationale-heavy, non-coding work.
 
-> 📝 Background: [Why non-coding projects need a handoff layer](https://aizhiz.com/posts/ai-agent-handoff-non-coding-projects/) · [FlowGrid: preserving judgment across agent handoffs](https://aizhiz.com/posts/2026-08-13-flowgrid-project-continuity/)
+> 📝 Background: [Why non-coding projects need a handoff layer](https://aizhiz.com/posts/ai-agent-handoff-non-coding-projects/) · [FlowGrid: preserving judgment across agent handoffs](https://aizhiz.com/posts/2026-08-13-flowgrid-project-continuity/)  
 > 背景长文：[代码项目有 Git，非代码项目靠什么让 AI 接力？](https://aizhiz.com/zh/posts/ai-agent-handoff-non-coding-projects/) · [FlowGrid 项目续接实验](https://aizhiz.com/zh/posts/2026-08-13-flowgrid-project-continuity/)
 
 ![Version](https://img.shields.io/badge/version-0.4.0a1-4c6ef5)
@@ -16,92 +16,76 @@
 ![Python](https://img.shields.io/badge/python-%3E%3D3.10-3776AB?logo=python&logoColor=white)
 [![License](https://img.shields.io/github/license/dlxeva/FlowGrid)](./LICENSE)
 
-FlowGrid keeps the judgment behind a project available across sessions, models, and local AI hosts. It stores reviewed decisions, their evidence, pending changes, and bounded continuation context in project files.
+FlowGrid keeps the judgment behind a project available across sessions, models, and local AI hosts. It stores reviewed decisions, their evidence, pending candidates, and bounded continuation context as plain files inside your project directory.
 
-The primary interface is natural language in an AI host. The CLI is the underlying protocol that the host operates and that people can inspect.
+The primary interface is natural language in an AI host. The `flg` CLI is the underlying protocol that the host operates and that people can inspect.
 
-> **Current version: `v0.4.0a1`, the first v0.4 prerelease.** It includes
-> source-review continuity and explicit candidate follow-up. Longitudinal
-> effectiveness and broader host reliability remain under validation; this is
-> not the stable `v0.4.0` release. See the [changelog](CHANGELOG.md).
+> **Current stage (`v0.4.0a1` prerelease validation):** Source-review continuity, scoped target bindings, explicit candidate follow-up, task-aware context queries, archive-aware relations, and opt-in task continuation are implemented on `master`. Longitudinal effectiveness and broader host reliability remain under validation; this is not the stable `v0.4.0` release. See [CHANGELOG.md](./CHANGELOG.md).
+
+## Why FlowGrid
+
+Long-running strategy, product, operations, and research projects accumulate more conversation than the next model should reload—while ordinary summaries strip out **why** a choice was made and **what** was already rejected.
+
+| Without FlowGrid | With FlowGrid |
+| --- | --- |
+| A new session or different model forgets last month's constraints and re-proposes a rejected path. | Startup context loads bounded project truth plus `DECISIONS.md` rationale, rejected alternatives, and reversal conditions. |
+| Extracted notes, agent proposals, and confirmed choices blend into one flat summary. | Raw evidence, pending candidates, confirmed decisions, and derived views stay strictly separated. |
+| Updating a live work document silently leaves stale summaries driving the next session. | SHA-256 freshness checks detect changed work blocks and source drift before the host acts on stale claims. |
 
 ## Start in an AI Host
 
-Install the repository in editable mode, then install the included operator skill into supported local hosts:
+Clone and install in editable mode, then install the bundled `flowgrid-operator` skill into detected local hosts (`~/.codex/skills`, `~/.claude/skills`, `~/.agents/skills`, `~/.hermes/skills`, `~/.zcode/skills`):
 
 ```bash
+git clone https://github.com/dlxeva/FlowGrid.git
+cd FlowGrid
 pip install -e .
 flg onboard --skip-demo --yes
 ```
 
-Continue in your usual host with a request such as:
+Then open your project directory in your usual AI host and speak naturally:
 
 > Use FLG to manage and continue this project.
 
-The host resolves the project, reads reviewed and pending state, runs the necessary `flg` commands, and reports material changes or review boundaries. The user should not have to maintain a ledger by hand.
+The host locates the project, reads reviewed and pending state, runs the required `flg` commands in the background, and surfaces only material changes, ambiguities, or decisions that need your input. You should not have to maintain a ledger by hand.
 
-`flg onboard` can also run a guided demo. Run the demo in a disposable directory because it creates a sample project. See
-[First run in AI hosts](./docs/first-run-in-hosts.md) and
-[Host usage](./docs/host-usage.md) for current integration boundaries.
+To try a guided sample walkthrough in a disposable directory, run `flg onboard` without `--skip-demo`. See [First run in AI hosts](./docs/first-run-in-hosts.md) and [Host usage](./docs/host-usage.md) for current integration boundaries.
 
-## What FlowGrid Gives You
-
-Long-running AI work accumulates more conversation than the next model should reload, while ordinary summaries often remove the reasons that make a project safe to continue.
-
-FlowGrid keeps five things distinct:
-
-- raw source material that can be inspected later;
-- formal decisions with rationale, rejected alternatives, and reversal
-  conditions;
-- unreviewed candidates that must not become current truth by accident;
-- the current action, blockers, constraints, and open questions;
-- compact views that can be rebuilt for the next session or host.
+## How It Works: Three-Layer State
 
 ![FlowGrid project continuation lifecycle](./docs/assets/flowgrid-lifecycle.svg)
 
-A new host can start from bounded project state, expand evidence when needed, and see when a view is stale. FlowGrid does not route models, schedule an agent team, or replace the source documents that govern the work.
-
-## Three-Layer Project State
-
-FlowGrid uses three layers with different authority.
+FlowGrid separates project state into three layers with distinct authority:
 
 | Layer | Contents | Authority |
 | --- | --- | --- |
-| 1. Authoritative sources and formal ledger | Declared source documents plus reviewed `PROJECT.md`, `FRAMING.md`, `DECISIONS.md`, `SNAPSHOT.md`, and `PROGRESS.md` | Current project truth, subject to each source's declared scope |
-| 2. Pending changes | `status: pending_review` patches and captures with provenance | Candidate state only; the host must not present it as confirmed |
-| 3. Rebuildable views | Context Packs, Continuity Manifest, Source-backed Work View, evidence index, and handoff output | Derived navigation and startup material; rebuild from Layers 1 and 2 |
+| **1. Authoritative sources & formal ledger** | Declared source files plus reviewed `PROJECT.md`, `FRAMING.md`, `DECISIONS.md` (and optional `DECISIONS-ARCHIVE.md`), `SNAPSHOT.md`, and `PROGRESS.md` | Current project truth, bounded by each source's declared scope |
+| **2. Pending changes** | `status: pending_review` patches and captures with provenance and explicit follow-up state | Candidate state only; hosts must not present it as confirmed truth |
+| **3. Rebuildable views** | Context Packs (`resume`), Continuity Manifest (`manifest`), Source-backed Work View (`work`), evidence index, and handoff output | Derived navigation and startup artifacts; disposable and rebuildable from Layers 1 and 2 |
 
-This replaces the older Two-Layer State description. The third layer matters because a generated context file can become stale even when its source remains authoritative.
+FlowGrid keeps raw transcripts inspectable, preserves human-readable Markdown for the formal ledger, and never promotes an extracted sentence or agent suggestion into a formal decision without passing the review boundary.
 
-The formal ledger remains human-readable Markdown. Derived indexes and context files are disposable. If they disagree, inspect the source and formal ledger, then rebuild the view.
+## Core Capabilities (v0.4)
 
-## Source Review Continuity
+### Decision Logs & Archive-Aware Relations
+`DECISIONS.md` records **what** was decided, **why**, **rejected alternatives**, **reversal conditions**, **expected impact**, and explicit **relations** (`supersedes`, `supports`, `conflicts_with`, `depends_on`).
+- `flg trace <id>` and `flg impact <id>` inspect evidence episodes and downstream review candidates without auto-mutating state.
+- When older entries are moved to `DECISIONS-ARCHIVE.md`, `flg doctor` treats references to archived IDs as informational archive links rather than broken `unknown_target` errors, and `flg trace` labels them `(archived)` without reviving them as active truth.
+- `flg status` reads live formal decision totals and status counts directly from `DECISIONS.md`.
 
-When a meeting changes a plan, the host can record the passage reviewed and
-link it to existing work and judgments. Resume, Manifest, and Work views show
-a compact review notice. Changed evidence hides old candidate actions; closed
-suggestions stay closed for the same version.
+### Task-Aware Context Recall
+When a project grows past dozens of decisions, `flg context --mode resume --query "<intent>"` retrieves older task-relevant decisions deterministically (by explicit ID and English-word / Chinese-bigram overlap), keeps non-current history in a separate reference-only section, and flags overlapping reversal conditions for source review. No embeddings, remote model, or schema migration are required. See [Task-aware context](./docs/product/task-aware-context.md).
 
-The host operates `flg source inventory`, `flg source record`, and
-`flg source pending` while you continue speaking naturally. Formal approval
-follows the existing review flow. See [source review and processing continuity](./docs/product/source-continuity.md).
+### Source Review Continuity (File, Quote, and Block Scopes)
+When a meeting or attachment changes conditions, the host records the exact reviewed line spans, byte hashes, and affected work/judgments via `flg source prepare` / `record`.
+- Targets default to full-file binding (`scope: "file"`), and also support opt-in **`scope: "quote"`** (unique anchor text hash) and **`scope: "block"`** (bounded `start_marker` / `end_marker` section hash) so edits to unrelated sections in a live work ledger do not cause false target drift while changes inside the bound quote or block still require review.
+- Changed evidence hides stale candidate actions; `flg source resolve` retires a stale receipt through a current reviewed replacement while retaining history. See [Source review and processing continuity](./docs/product/source-continuity.md).
 
-## Source-backed Work View
+### Explicit Candidate Follow-Up
+`flg capture followups` and `flg capture followup-record` separate unreviewed captures from reviewed evidence waits, date/reference-triggered reviews, and explicitly reasoned closures (`absorbed`, `expired`, `rejected`). Age or reference drift requests review—never automatic promotion or silent cleanup. See [Candidate follow-up](./docs/product/candidate-followup.md).
 
-Some projects already have a detailed work ledger, brief, or operating document that names the current action. Copying that document into another status system creates drift.
-
-The Source-backed Work View gives an AI host a bounded projection over a declared project-relative source. It extracts the current action, blockers, and necessary constraints while keeping the source location visible.
-
-User value:
-
-- continue from the live work source without loading the whole document;
-- keep operational context separate from formal decision approval;
-- detect when the exact source block has changed;
-- stop stale current-action text from silently driving the next session.
-
-### Declare the source
-
-Add an optional `work_source` extension to `.flg/state.json`:
+### Source-backed Work View
+If your project already maintains a live work ledger, declare it in `.flg/state.json` instead of duplicating status across files:
 
 ```json
 {
@@ -114,151 +98,53 @@ Add an optional `work_source` extension to `.flg/state.json`:
 }
 ```
 
-The path must be relative to the project. Symlinked sources and paths that
-escape the project are rejected. The file must be UTF-8 text. Markers are
-optional, but when used they must both appear exactly once and in order.
+Running `flg context --mode work` builds a bounded `.flg/context/work-view.md` hashed over the declared block (not the whole file). Editing outside the markers does not expire the view; changing the block marks it stale in `flg doctor --strict` and withholds stale action text from the Continuity Manifest until inspected and rebuilt.
 
-A generic marked block can look like this:
-
-```markdown
-<!-- current-work:start -->
-## Current Action
-
-- Compare the two approved outline options.
-
-## Blockers
-
-- Waiting for one sample export.
-
-## Necessary Constraints
-
-- Treat draft copy as unapproved.
-<!-- current-work:end -->
-```
-
-Build the view:
-
-```bash
-flg context --mode work
-```
-
-The command writes `.flg/context/work-view.md` and a manifest containing the source locator and block SHA-256.
-
-### Block SHA expiry protection
-
-FlowGrid hashes the declared block, not the entire source file. Editing outside the marked block does not expire the view. Changing the block, source path, or markers makes the view stale.
-
-When stale:
-
-- `flg doctor --strict` reports the stale Source-backed Work View;
-- the Continuity Manifest marks the current action as `needs_recheck`;
-- stale action text is withheld from the manifest's current-action field;
-- a person or host must inspect the changed source before rebuilding with
-  `flg context --mode work`.
-
-The SHA check detects change. It does not judge whether the new text is correct, approved, or a formal decision. Decision candidates still use the normal review and merge gates.
-
-## Decision Logs
-
-`flg capture followups` separates unreviewed candidates from reviewed evidence
-waits, due reviews and explicitly reasoned closures. Age and reference changes
-request review without promoting or clearing candidates. See
-[candidate follow-up](docs/product/candidate-followup.md).
-
-FlowGrid began as a Markdown decision-log mechanism. That remains the center of the project.
-
-`DECISIONS.md` records what was decided, why it was chosen, what was rejected, and what would justify revisiting it. A decision entry uses these fields:
-
-| Field | Purpose |
-| --- | --- |
-| `id` | Stable decision identifier |
-| `date` | Decision date |
-| `context` | Situation that required a judgment |
-| `decision` | Reviewed choice |
-| `rationale` | Reason for the choice |
-| `alternatives_rejected` | Options considered and rejected |
-| `reversal_conditions` | Evidence or events that should reopen the choice |
-| `impact` | Expected consequences |
-| `status` | Active, superseded, or revisited state |
-
-Raw sessions remain available for evidence. The evidence index supports traceability, but it is a rebuildable cache. An extracted sentence or an agent-authored suggestion is not a decision until the review path establishes its authority and provenance.
+### Experimental Opt-In Task Continuation
+Disabled by default, `flg task` retains explicit task identity, fences superseded execution attempts, preserves unresolved waits, and checks version-bound local artifacts across sessions without changing formal ledgers. See [Local task continuation](./docs/product/task-continuity.md).
 
 ## Core Workflow
 
-### 1. Initialize a project
+1. **Initialize:** `flg init 'Example Project' --type proposal --language en` (omit `--language en` for Chinese-first ledgers).
+2. **Frame:** `flg frame` checks `FRAMING.md` completeness and evidence basis.
+3. **Capture:** `flg closeout --transcript session-notes.md` archives raw notes under `.flg/sessions/` and extracts a patch (do not feed structured ledger files like `DECISIONS.md` or `SNAPSHOT.md` as raw transcripts). Use `flg capture add` for a single real-time candidate.
+4. **Review & Merge:**
+   ```bash
+   flg review --patch .flg/patches/<patch-file>.md --report-only --require-decision-impact
+   flg review --patch .flg/patches/<patch-file>.md --autonomous --require-decision-impact
+   flg merge --patch .flg/patches/<patch-file>.md --yes
+   ```
+   Autonomous review adopts only well-formed candidates with explicit user/client attribution; agent-authored, shell, or ambiguous items stay pending.
+5. **Resume:** `flg status` and `flg context --mode resume --budget 4000` (add `--query "..."` for older task-specific judgments, or `--mode manifest` / `--mode work` for compact views).
 
-```bash
-mkdir example-project
-cd example-project
-flg init 'Example Project' --type proposal --client 'Example Client'
-```
+## CLI Reference
 
-For an English-first formal ledger:
+Hosts normally call these commands in the background; they remain directly available for inspection, scripting, and debugging.
 
-```bash
-flg init 'Example Project' --language en
-```
+| Command | Purpose |
+| --- | --- |
+| `flg onboard [--skip-demo] [--yes]` | Check environment and install the `flowgrid-operator` skill |
+| `flg init <name> [--language en\|zh]` | Initialize a project ledger and `.flg/` state |
+| `flg frame` | Check framing completeness and generate a frame patch |
+| `flg status` | Show live `DECISIONS.md` counts, patches, captures, and task notices |
+| `flg context --mode resume [--query TEXT]` | Build the bounded startup Context Pack (with optional lexical recall) |
+| `flg context --mode manifest \| work` | Build the compact Continuity Manifest or Source-backed Work View |
+| `flg closeout --transcript <file>` | Archive a raw session and extract candidate changes into a patch |
+| `flg session save <file>` | Archive a raw session under `.flg/sessions/` with a stable name |
+| `flg capture add \| list \| show \| review` | Capture and review real-time judgment candidates |
+| `flg capture followups \| followup-record` | Track waiting, due, drifted, and explicitly closed candidates |
+| `flg review --patch <file> [--report-only \| --autonomous]` | Screen and selectively adopt attributed patch candidates |
+| `flg merge --patch <file> --yes` | Apply accepted decisions and routine progress to the ledger |
+| `flg patch supersede \| discard <id> --reason <text>` | Retire stale or non-adoptable patches while preserving audit trail |
+| `flg source inventory \| prepare \| record \| pending \| show` | Discover sources and track version-bound review spans and targets |
+| `flg source acknowledge \| resolve \| trace` | Acknowledge notices, retire stale receipts, or reverse-trace files |
+| `flg evidence \| trace \| impact <decision-id>` | Inspect provenance, relations (including archived refs), and impact |
+| `flg doctor [--strict]` / `flg reindex` | Verify cross-file consistency or rebuild the evidence index |
+| `flg handoff` / `flg export-handoff` | Generate or export a resumable handoff summary |
+| `flg task ...` / `flg delivery ...` / `flg wiki ...` | Optional task continuation, active delivery contract, and wiki index |
+| `flg audit <path>` / `flg import <source>` | Audit or import an existing directory without blind migration |
 
-Initialization creates the formal Markdown ledger and `.flg/` protocol state.
-
-### 2. Frame the work
-
-```bash
-flg frame
-```
-
-`flg frame` checks framing completeness and creates a patch with missing questions. It also reports a missing, secondary, or speculative evidence basis.
-
-### 3. Capture a work segment
-
-Use raw notes or a transcript with speaker attribution:
-
-```bash
-flg closeout --transcript session-notes.md
-```
-
-An external transcript is copied into `.flg/sessions/` before extraction.
-Do not pass `PROGRESS.md`, `SNAPSHOT.md`, `DECISIONS.md`, or another
-structured ledger file as ordinary closeout input.
-
-A short, explicitly attributed judgment can enter through `flg capture add`.
-A meeting or multi-signal explanation should use `flg closeout`.
-
-### 4. Review before adoption
-
-```bash
-flg review --patch .flg/patches/<patch-file>.md --report-only
-flg review --patch .flg/patches/<patch-file>.md --autonomous
-flg merge --patch .flg/patches/<patch-file>.md --yes
-```
-
-`--report-only` performs a non-writing quality gate. Autonomous review adopts
-only clear candidates with explicit user or client attribution. Agent-authored,
-unattributed, shell, and ambiguous candidates stay pending.
-
-Merge applies accepted decisions and routine progress while preserving the
-patch and source trail. A stale patch can be closed with `flg patch supersede`
-or `flg patch discard`.
-
-### 5. Continue from bounded context
-
-```bash
-flg status
-flg context --mode resume --budget 4000
-```
-
-The full Context Pack includes reviewed decisions, pending material, current
-state, and source health within a budget. Raw sessions are not loaded by
-default.
-
-For a compact navigation view:
-
-```bash
-flg context --mode manifest
-```
-
-The Continuity Manifest points back to source sections and evidence expansion
-commands. It is a generated view, not a replacement authority.
+Run `flg <command> --help` for full options.
 
 ## Project Layout
 
@@ -267,6 +153,7 @@ example-project/
 ├── PROJECT.md
 ├── FRAMING.md
 ├── DECISIONS.md
+├── DECISIONS-ARCHIVE.md   # optional; archived IDs recognized by doctor/trace
 ├── SNAPSHOT.md
 ├── PROGRESS.md
 ├── GOAL_EVOLUTION.md
@@ -274,148 +161,53 @@ example-project/
 └── .flg/
     ├── CONTRACT.md
     ├── state.json
-    ├── index.json
+    ├── processing-receipts.json
     ├── patches/
     ├── captures/
     ├── sessions/
     └── context/
 ```
 
-Not every optional directory appears in every project. The formal ledger is
-plain Markdown. `.flg/state.json` carries protocol state and extensions.
-Generated views and indexes can be rebuilt.
+## Fit, Boundaries, and Validation
 
-## CLI Reference
+FlowGrid fits a solo project owner or small team carrying rationale-heavy work across sessions and AI hosts (proposals, strategy, product/operations governance, research briefs, retrospectives). It is **not** a generic PM tracker, a coding-agent orchestrator, or an autonomous decision-maker without human review boundaries.
 
-The host normally calls these commands. They remain available for inspection,
-automation, and debugging.
+FlowGrid is **local-first**, not local-only by guarantee: optional remote-LLM extraction requires explicit per-command `--allow-remote-llm` consent. Files, source health, automated tests, and human review remain distinct forms of evidence.
 
-| Command | Purpose |
-| --- | --- |
-| `flg onboard [--skip-demo] [--yes]` | Check the environment and install the operator skill |
-| `flg init <name> [--language en|zh]` | Initialize a project |
-| `flg frame` | Check framing and create a frame patch |
-| `flg closeout --transcript <file>` | Archive and extract a work segment into a patch |
-| `flg session save <file>` | Archive a raw session with a stable source path |
-| `flg capture add` | Record a real-time judgment candidate |
-| `flg capture review` | Process confirmed captures and retain inferred ones |
-| `flg review --patch <file> --report-only` | Inspect candidates without writing the ledger |
-| `flg review --patch <file> --autonomous` | Adopt eligible attributed candidates |
-| `flg merge --patch <file> --yes` | Merge accepted and routine patch content |
-| `flg patch supersede <id> --reason <text>` | Retire a patch replaced by newer work |
-| `flg patch discard <id> --reason <text>` | Close a rejected or non-adoptable patch |
-| `flg status` | Show pending and closed project state |
-| `flg context --mode resume` | Build the full startup Context Pack |
-| `flg context --mode manifest` | Build the compact Continuity Manifest |
-| `flg context --mode work` | Build the Source-backed Work View |
-| `flg evidence <decision-id>` | Show evidence for a reviewed decision |
-| `flg trace <decision-id>` | Trace a judgment through source episodes |
-| `flg impact <decision-id>` | Derive decisions that may need revalidation after a change |
-| `flg handoff` | Generate a handoff summary |
-| `flg export-handoff` | Export a resumable handoff pack |
-| `flg doctor [--strict]` | Check ledger, index, source, and view consistency |
-| `flg reindex` | Rebuild the evidence index from `DECISIONS.md` |
-| `flg audit <path>` | Audit an existing project without initializing it |
-| `flg import <source>` | Import an existing project into FlowGrid |
-| `flg wiki status` | Check an optional wiki index without writing |
-
-Run `flg <command> --help` for current options.
-
-## Fit and Boundaries
-
-FlowGrid is designed for a single project owner or small team carrying
-rationale-heavy work across AI sessions and hosts. Typical work includes
-proposals, campaigns, operating mechanisms, research briefs, strategy, and
-retrospectives.
-
-It is less useful when:
-
-- the task ends in one conversation;
-- a sprint tracker or code-agent orchestrator already holds the required state;
-- the user wants automatic decisions without a review boundary;
-- the governing source cannot be stored or referenced locally.
-
-FlowGrid is local-first, not local-only by guarantee. Some optional closeout
-paths can call a remote model. Raw transcripts must not be sent to a remote
-provider without explicit authorization for that provider and purpose.
-
-The project does not claim that every host integration is complete, that
-generated context is always correct, or that a benchmark result proves product
-adoption. Files, source health, tests, and review status remain separate forms
-of evidence.
-
-## Validation Scope
-
-The repository is in v0.4 core validation. Current validation focuses on:
-
-- natural-language host entry and command resolution;
-- separation of formal, pending, and derived state;
-- source-backed current-work freshness;
-- evidence and index rebuildability;
-- continuation across longer, contradictory project histories.
-
-Repository tests and smoke checks verify implemented contracts. They do not by
-themselves establish real-world usefulness, cross-host reliability, or human
-acceptance.
-
-Run local checks after installation:
+Run local verification after installation:
 
 ```bash
 python -m pytest -q
-python scripts/smoke_test.py
-flg doctor --strict
+python scripts/check_current_state.py
+FLOWGRID_SMOKE_SOURCE=1 python scripts/smoke_test.py
+flg doctor --strict   # inside an initialized project
 ```
 
-Use `flg doctor --strict` inside an initialized project. A failing strict check
-means the project state needs attention; it is not an automatic repair command.
-
-## Public Benchmark Result
+## Public Benchmark & Related Repositories
 
 [![AML Academic Textual #8](https://img.shields.io/badge/AML%20Academic%20Textual-%238-7C3AED)](https://agentmemories.ai/leaderboard/academic/textual)
 
-The independent
-[FlowGrid AML Retriever](https://github.com/dlxeva/flowgrid-aml-retriever)
-ranked **#8** in the first public Agent Memory Leaderboard Academic Textual
-track, with an overall score of **43.98**, **1.08 points behind the top-ranked
-entry**. See the
-[public leaderboard](https://agentmemories.ai/leaderboard/academic/textual).
+The standalone [FlowGrid AML Retriever](https://github.com/dlxeva/flowgrid-aml-retriever) ranked **#8** on the first public Agent Memory Leaderboard Academic Textual track (**43.98**, 1.08 points behind #1). It shares provenance and conflict-preservation ideas with FlowGrid Core, but is a separate benchmark system and does not establish FlowGrid Core adoption or general superiority.
 
-AML Retriever and FlowGrid Core share ideas about provenance, temporal state,
-conflict preservation, and traceable retrieval. They are separate systems.
-AML Retriever implements the benchmark's deterministic Add/Search contract.
-The result does not establish FlowGrid Core product quality, user adoption,
-retention, or general superiority.
+Related repositories in the FlowGrid family (independent experiments/cores, not Core runtime dependencies):
 
-## Related Experiments
-
-These branches test selected ideas under narrower contracts. They are not
-FlowGrid Core dependencies or evidence of Core maturity.
-
-- [FlowGrid AML Retriever summary](https://github.com/dlxeva/flowgrid-aml-retriever)
-- [FlowGrid Memory Runtime summary](https://github.com/dlxeva/flowgrid-memory-runtime)
-- [FlowGrid MemoryAgent for Qwen Cloud summary](https://github.com/dlxeva/flowgrid-qwen-memory-agent)
+- **[flowgrid-agent-memory](https://github.com/dlxeva/flowgrid-agent-memory)** — standalone evidence-first, governed local memory core for AI agents (whereas **FlowGrid** is the human-facing project-state workflow protocol).
+- **[flowgrid-aml-retriever](https://github.com/dlxeva/flowgrid-aml-retriever)** — deterministic `Add`/`Search` retriever for the Agent Memory Leaderboard.
+- **[flowgrid-memory-runtime](https://github.com/dlxeva/flowgrid-memory-runtime)** — runtime experiment for governed agent memory.
+- **[flowgrid-qwen-memory-agent](https://github.com/dlxeva/flowgrid-qwen-memory-agent)** — Qwen Cloud memory-agent integration experiment.
 
 ## Documentation
 
-- [Protocol](./docs/protocol.md)
-- [Context Pack contract](./docs/product/context-pack-contract.md)
-- [Judgment capture pipeline](./docs/product/judgment-capture-pipeline.md)
-- [Decision relations](./docs/product/decision-relations-v0.md)
-- [Task-aware context](./docs/product/task-aware-context.md): explicitly retrieve task-related history while preserving review and authority boundaries.
-- [User pain model](./docs/product/user-pain-model.md)
-- [Experimental opt-in local task continuation](./docs/product/task-continuity.md): task identity and execution attempts; local artifact checks only, no formal approval or external execution control.
-- [Synthetic client-solution use case](./docs/use-cases/client-solution-continuation.md)
-- [Development log](./docs/devlog/README.md)
-- [Security policy](./SECURITY.md)
-- [Contributing](./CONTRIBUTING.md)
-
-The system map distinguishes formal state from derived views and health checks:
+- [Protocol](./docs/protocol.md) · [Current state](./docs/product/current-state.md) · [Changelog](./CHANGELOG.md)
+- [Context Pack contract](./docs/product/context-pack-contract.md) · [Task-aware context](./docs/product/task-aware-context.md)
+- [Source review continuity](./docs/product/source-continuity.md) · [Candidate follow-up](./docs/product/candidate-followup.md)
+- [Judgment capture pipeline](./docs/product/judgment-capture-pipeline.md) · [Decision relations](./docs/product/decision-relations-v0.md)
+- [Experimental local task continuation](./docs/product/task-continuity.md) · [User pain model](./docs/product/user-pain-model.md)
+- [Synthetic client-solution use case](./docs/use-cases/client-solution-continuation.md) · [Development log](./docs/devlog/README.md)
+- [Security policy](./SECURITY.md) · [Contributing](./CONTRIBUTING.md)
 
 ![FlowGrid current system map](./docs/assets/flowgrid-system-map.svg)
 
 ## Governance and License
 
-FlowGrid Core is released under the [MIT License](./LICENSE).
-See [TRADEMARK.md](./TRADEMARK.md) for name and logo usage.
-
-Security reports should follow [SECURITY.md](./SECURITY.md).
+FlowGrid Core is released under the [MIT License](./LICENSE). See [TRADEMARK.md](./TRADEMARK.md) for name and logo usage, and [SECURITY.md](./SECURITY.md) for security reports.
