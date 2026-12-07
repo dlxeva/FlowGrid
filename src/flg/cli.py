@@ -228,6 +228,30 @@ def show_status() -> None:
         summary_parts = [f"{count} {status}" for status, count in closed_counts.items()]
         console.print(f"[dim]Closed patches (kept for audit): {', '.join(summary_parts)}[/dim]")
 
+    import re
+    from .core.evidence import parse_decisions_ledger
+    from .core.relations import load_archived_decision_ids
+
+    decisions_path = root / "DECISIONS.md"
+    if decisions_path.is_file() and not decisions_path.is_symlink():
+        try:
+            ledger_entries = parse_decisions_ledger(decisions_path.read_text(encoding="utf-8"))
+            status_counts: dict[str, int] = {}
+            for entry in ledger_entries:
+                raw_st = (entry.get("status") or "unknown").strip()
+                st = re.split(r"[;；\s]+", raw_st, maxsplit=1)[0] or "unknown"
+                status_counts[st] = status_counts.get(st, 0) + 1
+            breakdown = ", ".join(f"{st}={cnt}" for st, cnt in sorted(status_counts.items()))
+            archived_count = len(load_archived_decision_ids(root))
+            summary = f"Formal decisions (DECISIONS.md): {len(ledger_entries)}"
+            if breakdown:
+                summary += f" ({breakdown})"
+            if archived_count:
+                summary += f"; archived: {archived_count}"
+            console.print(summary, markup=False)
+        except (OSError, UnicodeError, ValueError) as exc:
+            console.print(f"[yellow]Formal decisions (DECISIONS.md) unreadable: {exc}[/yellow]")
+
     from .core.capture_followup import collect
     followups = collect(root)
     counts = followups['counts']

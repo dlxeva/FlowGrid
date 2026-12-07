@@ -14,6 +14,7 @@ from ..core.files import is_flg_project, read_file_safe
 from ..core.relations import (
     RELATION_TYPES,
     incoming_relations,
+    load_archived_decision_ids,
     normalize_decision_id,
     parse_decision_relations,
     relation_parse_issues,
@@ -31,8 +32,13 @@ def _decision_block(content: str, decision_id: str) -> str:
     return content[start:end if end >= 0 else None].strip()
 
 
-def _relation_table(content: str, decision_id: str) -> Table | None:
+def _relation_table(
+    content: str,
+    decision_id: str,
+    archived_ids: set[str] | None = None,
+) -> Table | None:
     graph = parse_decision_relations(content)
+    archived = archived_ids or set()
     parse_issues = [
         issue
         for issue in relation_parse_issues(content)
@@ -51,7 +57,8 @@ def _relation_table(content: str, decision_id: str) -> Table | None:
 
     for relation in RELATION_TYPES:
         for target in outgoing.get(relation, ()):
-            table.add_row("outgoing", relation, target)
+            label = f"{target} (archived)" if target not in graph and target in archived else target
+            table.add_row("outgoing", relation, label)
     for relation, source in incoming:
         table.add_row("incoming", relation, source)
     for issue in parse_issues:
@@ -123,7 +130,8 @@ def trace_command(
             "Run `flg reindex` before relying on provenance.[/yellow]"
         )
 
-    relation_table = _relation_table(decisions, normalized_id)
+    archived_ids = load_archived_decision_ids(root)
+    relation_table = _relation_table(decisions, normalized_id, archived_ids=archived_ids)
     if relation_table:
         console.print(relation_table)
 

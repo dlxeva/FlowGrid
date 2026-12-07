@@ -450,3 +450,148 @@ def test_eight_continuation_boundaries_keep_host_judgments_as_candidates(project
     assert visible['recorded_stage']=='partial' and visible['judgments'][0]['after']==after
     assert visible['spans'][0]['quote']==quote
     assert (project/'DECISIONS.md').read_bytes()==formal
+
+
+def test_quote_scoped_target_survives_unrelated_edits_and_detects_quote_drift(project):
+    work = project / 'work.md'
+    work.write_text(
+        'Header note.\nPilot work is accepted; results are still awaited.\nOther task row.\n',
+        encoding='utf-8',
+    )
+    anchor = 'Pilot work is accepted; results are still awaited.'
+    item = record(project)
+    item['targets'] = [{'path': 'work.md', 'scope': 'quote', 'anchor': anchor, 'sha256': sr.digest(anchor)}]
+    assert apply(project, item)['validation'] == 'current'
+
+    # Editing an unrelated line in the same file must not invalidate quote-scoped binding.
+    work.write_text(
+        'Header note.\nPilot work is accepted; results are still awaited.\nOther task row updated.\n',
+        encoding='utf-8',
+    )
+    assert sr.collect(project)['items'][0]['binding'] == 'current'
+    assert sr.trace(project, 'work.md')['items'][0]['matches'][0]['version_binding'] == 'current'
+
+    # Duplicating the quote violates uniqueness and triggers revalidation.
+    work.write_text(f'{anchor}\n{anchor}\n', encoding='utf-8')
+    assert sr.collect(project)['items'][0]['binding'] == 'revalidation_required'
+    assert sr.trace(project, 'work.md')['items'][0]['matches'][0]['version_binding'] == 'stale'
+
+    # Changing the anchored text also triggers revalidation.
+    work.write_text('Pilot work is accepted; results arrived.\n', encoding='utf-8')
+    assert sr.collect(project)['items'][0]['binding'] == 'revalidation_required'
+    assert sr.trace(project, 'work.md')['items'][0]['matches'][0]['version_binding'] == 'stale'
+
+
+def test_block_scoped_target_isolates_task_section_and_handles_crlf(project):
+    work = project / 'work.md'
+    t1_block = 'T01 status: results are still awaited.'
+    t2_block = 'T02 status: separate task.'
+    work.write_bytes(
+        (
+            '<!-- task:T01:start -->\r\n'
+            f'{t1_block}\r\n'
+            '<!-- task:T01:end -->\r\n'
+            '<!-- task:T02:start -->\r\n'
+            f'{t2_block}\r\n'
+            '<!-- task:T02:end -->\r\n'
+        ).encode('utf-8')
+    )
+    item = record(project)
+    item['targets'] = [{
+        'path': 'work.md',
+        'scope': 'block',
+        'start_marker': '<!-- task:T01:start -->',
+        'end_marker': '<!-- task:T01:end -->',
+        'anchor': 'results are still awaited',
+        'sha256': sr.digest(t1_block),
+    }]
+    assert apply(project, item)['validation'] == 'current'
+
+    # Editing T02 outside T01 markers keeps T01 binding current.
+    work.write_text(
+        '<!-- task:T01:start -->\n'
+        f'{t1_block}\n'
+        '<!-- task:T01:end -->\n'
+        '<!-- task:T02:start -->\n'
+        'T02 status: changed twice.\n'
+        '<!-- task:T02:end -->\n',
+        encoding='utf-8',
+    )
+    assert sr.collect(project)['items'][0]['binding'] == 'current'
+    assert sr.trace(project, 'work.md')['items'][0]['matches'][0]['version_binding'] == 'current'
+
+    # Editing inside T01 markers immediately triggers drift.
+    work.write_text(
+        '<!-- task:T01:start -->\n'
+        'T01 status: results are still awaited (revised).\n'
+        '<!-- task:T01:end -->\n',
+        encoding='utf-8',
+    )
+    entry = sr.collect(project)['items'][0]
+    assert entry['binding'] == 'revalidation_required'
+    assert 'Target block changed' in entry['error']
+    assert sr.trace(project, 'work.md')['items'][0]['matches'][0]['version_binding'] == 'stale'
+
+
+@pytest.mark.parametrize('bad_target', [
+    {'path': 'work.md', 'scope': 'invalid', 'anchor': 'results', 'sha256': '0' * 64},
+    {'path': 'work.md', 'scope': 'file', 'anchor': 'results', 'start_marker': 'a', 'sha256': '0' * 64},
+    {'path': 'work.md', 'scope': 'quote', 'anchor': 'results', 'end_marker': 'b', 'sha256': '0' * 64},
+    {'path': 'work.md', 'scope': 'block', 'anchor': 'results', 'start_marker': 'a', 'end_marker': 'a', 'sha256': '0' * 64},
+    {'path': 'work.md', 'scope': 'block', 'anchor': 'results', 'start_marker': 'a\nb', 'end_marker': 'c', 'sha256': '0' * 64},
+])
+def test_invalid_scoped_target_declarations_are_rejected(project, bad_target):
+    item = record(project)
+    item['targets'] = [bad_target]
+    with pytest.raises(ValueError):
+        apply(project, item)
+    assert not (project / sr.RECEIPTS).exists()
+
+
+def test_stale_full_file_receipt_can_resolve_to_block_scoped_replacement(project):
+    work = project / 'work.md'
+    t1 = 'Pilot work is accepted; results are still awaited.'
+    work.write_text(
+        f'<!-- t1:start -->\n{t1}\n<!-- t1:end -->\n<!-- t2:start -->\nOther.\n<!-- t2:end -->\n',
+        encoding='utf-8',
+    )
+    old = record(project)
+    apply(project, old)
+    sr.acknowledge(project, old['id'], 'completed', sr.load(project)[1], 'Initial review done')
+
+    # Unrelated T2 edit drifts the old full-file receipt.
+    work.write_text(
+        f'<!-- t1:start -->\n{t1}\n<!-- t1:end -->\n<!-- t2:start -->\nOther updated.\n<!-- t2:end -->\n',
+        encoding='utf-8',
+    )
+    assert sr.collect(project)['items'][0]['binding'] == 'revalidation_required'
+
+    # Register a block-scoped replacement on T1 and resolve the stale receipt.
+    new = record(project)
+    new['id'] = 'pilot-review-block'
+    new['targets'] = [{
+        'path': 'work.md',
+        'scope': 'block',
+        'start_marker': '<!-- t1:start -->',
+        'end_marker': '<!-- t1:end -->',
+        'anchor': 'results are still awaited',
+        'sha256': sr.digest(t1),
+    }]
+    apply(project, new)
+    sr.acknowledge(project, new['id'], 'completed', sr.load(project)[1], 'Re-anchored to T1 block')
+    assert sr.resolve(project, old['id'], new['id'], sr.load(project)[1], 'Scoped to T1 block')['resolution'] == 'recorded'
+    assert sr.context_notice(project)[0] == ''
+
+    # Further unrelated edits to T2 stay quiet.
+    work.write_text(
+        f'<!-- t1:start -->\n{t1}\n<!-- t1:end -->\n<!-- t2:start -->\nOther updated again.\n<!-- t2:end -->\n',
+        encoding='utf-8',
+    )
+    assert sr.context_notice(project)[0] == ''
+
+    # Editing T1 still surfaces drift immediately.
+    work.write_text(
+        '<!-- t1:start -->\nPilot work revised.\n<!-- t1:end -->\n<!-- t2:start -->\nOther updated again.\n<!-- t2:end -->\n',
+        encoding='utf-8',
+    )
+    assert 'Source Review' in sr.context_notice(project)[0]

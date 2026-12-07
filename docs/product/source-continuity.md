@@ -27,7 +27,7 @@ The host prepares a JSON record with these fields:
 | `id`, `verified_at`, `status`, `remaining` | Processing identity, review time, stage, unfinished work |
 | `source.path`, `source.sha256`, `source.quote` | Exact project-relative UTF-8 source, complete byte hash, actual quote |
 | `source.derived_from` (optional) | One-hop originals with path, SHA-256, and `extracted_from`, `transcribed_from`, or `summarized_from` relation |
-| `targets` | Existing work references with path, complete SHA-256, and inspectable text anchor |
+| `targets` | Existing work references with path, SHA-256, inspectable text anchor, and optional `scope` (`file` default, `quote`, or `block` with `start_marker`/`end_marker`) |
 | `continuity.schema_version` | `1` |
 | `continuity.coverage`, `continuity.spans` | `excerpt` or `full`; 1-based inclusive line ranges, exact quotes, attribution boundaries |
 | `continuity.judgments` | Existing D IDs, original block hash, old-condition quote, new impact, reason, span index, next-action candidate |
@@ -77,8 +77,14 @@ reserve a compact review notice and leave raw text out of startup context.
 Insufficient budgets fail explicitly rather than silently dropping required work.
 
 Source, target, or D drift requires review and hides obsolete candidate actions.
-This first implementation binds entire target files, so unrelated edits within
-the same target file also request review. Formal decision status is unchanged.
+By default (`scope: "file"` or omitted), targets bind entire files, so unrelated
+edits within the same target file also request review. Targets may opt into
+`scope: "quote"` (requiring a unique occurrence of `anchor` with `sha256` over
+the normalized anchor text) or `scope: "block"` (requiring unique single-line
+`start_marker`/`end_marker` lines, `sha256` over the normalized block text, and
+`anchor` inside that block) so edits outside the bound section do not trigger
+false drift while any change inside the bound quote or block still requires
+review. Formal decision status is unchanged.
 An exact retry recognizes a historical successful commit before checking current
 validity. A new transport ID for the same review does not duplicate processing;
 a changed payload under the same ID is refused. Atomic-write failure retains

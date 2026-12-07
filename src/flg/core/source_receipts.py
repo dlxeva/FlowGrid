@@ -19,6 +19,7 @@ from .operations import atomic_write_text, project_operation_lock
 RECEIPTS = '.flg/processing-receipts.json'
 DISPOSITIONS = {'retain', 'supplement', 'implementation_changed', 'replacement_candidate', 'unresolved'}
 PENDING = {'implementation_changed', 'replacement_candidate', 'unresolved'}
+TARGET_SCOPES = {'file', 'quote', 'block'}
 READ_ERRORS = (ValueError, OSError, UnicodeError, KeyError, TypeError)
 
 
@@ -146,6 +147,74 @@ def _source(root: Path, source: dict) -> str:
     return text
 
 
+def _normalize_newlines(text: str) -> str:
+    return text.replace('\r\n', '\n').replace('\r', '\n')
+
+
+def _target_marker(target: dict, field: str) -> str:
+    value = target.get(field)
+    require(nonempty(value) and '\n' not in value and '\r' not in value and len(value) <= 200,
+            f'Target {field} must be a non-empty single-line string (<= 200 chars)')
+    return value
+
+
+def _extract_target_block(text: str, start_marker: str, end_marker: str) -> str:
+    lines = text.split('\n')
+    start_hits = [idx for idx, line in enumerate(lines) if line == start_marker]
+    end_hits = [idx for idx, line in enumerate(lines) if line == end_marker]
+    require(len(start_hits) == 1, 'Target start_marker must occur uniquely')
+    require(len(end_hits) == 1, 'Target end_marker must occur uniquely')
+    require(start_hits[0] < end_hits[0], 'Target block markers are out of order')
+    return '\n'.join(lines[start_hits[0] + 1 : end_hits[0]])
+
+
+def _compute_target_digest(raw: bytes, target: dict) -> tuple[str, str]:
+    """Return (expected_sha256, searchable_text) for a file, quote, or block target."""
+    scope = target.get('scope', 'file')
+    require(isinstance(scope, str) and scope in TARGET_SCOPES, 'Invalid target scope; expected file, quote, or block')
+    text = _normalize_newlines(raw.decode('utf-8'))
+    if scope == 'file':
+        require('start_marker' not in target and 'end_marker' not in target,
+                'Target markers require scope="block"')
+        return digest(raw), text
+    if scope == 'quote':
+        require('start_marker' not in target and 'end_marker' not in target,
+                'Target markers require scope="block"')
+        anchor = target.get('anchor')
+        require(nonempty(anchor), 'Target anchor is missing')
+        norm_anchor = _normalize_newlines(anchor)
+        require(norm_anchor in text, 'Target anchor is missing')
+        require(text.count(norm_anchor) == 1, 'Target anchor must occur uniquely for quote scope')
+        return digest(norm_anchor), norm_anchor
+    start_marker = _target_marker(target, 'start_marker')
+    end_marker = _target_marker(target, 'end_marker')
+    require(start_marker != end_marker, 'Target start_marker and end_marker must be different')
+    block = _extract_target_block(text, start_marker, end_marker)
+    return digest(block), block
+
+
+def _validate_target(root: Path, record: dict, target: dict) -> None:
+    require(isinstance(target, dict) and valid_hash(target.get('sha256')), 'Target SHA256 is required')
+    raw = read_bytes(root, target.get('path'))
+    source_paths = [record['source']['path'], *[p['path'] for p in record['source'].get('derived_from', [])]]
+    target_stat = checked_path(root, target['path']).stat()
+    require(all(target['path'] != source_path and
+            (target_stat.st_dev, target_stat.st_ino) !=
+            (checked_path(root, source_path).stat().st_dev, checked_path(root, source_path).stat().st_ino)
+            for source_path in source_paths), 'A source or its original cannot certify its own absorption')
+    scope = target.get('scope', 'file')
+    actual_sha, searchable = _compute_target_digest(raw, target)
+    drift_message = {
+        'file': 'Target version changed; reread affected work',
+        'quote': 'Target anchor hash mismatch; reread affected work',
+        'block': 'Target block changed; reread affected work',
+    }[scope]
+    require(actual_sha == target['sha256'], drift_message)
+    anchor = target.get('anchor')
+    require(nonempty(anchor) and _normalize_newlines(anchor) in searchable,
+            'Target anchor is missing from target block' if scope == 'block' else 'Target anchor is missing')
+
+
 def validate(root: Path, record: dict) -> None:
     require(isinstance(record, dict) and nonempty(record.get('id')) and len(record['id']) <= 240,
             'A bounded receipt ID is required')
@@ -178,17 +247,7 @@ def validate(root: Path, record: dict) -> None:
     require(isinstance(targets, list), 'targets must be a list')
     require((meta['coverage'] != 'full' and record['status'] != 'absorbed') or bool(targets), 'Full review needs target evidence')
     for target in targets:
-        require(isinstance(target, dict) and valid_hash(target.get('sha256')), 'Target SHA256 is required')
-        raw = read_bytes(root, target.get('path'))
-        source_paths = [record['source']['path'], *[p['path'] for p in record['source'].get('derived_from',[])]]
-        target_stat = checked_path(root,target['path']).stat()
-        require(all(target['path'] != source_path and
-                (target_stat.st_dev,target_stat.st_ino) !=
-                (checked_path(root,source_path).stat().st_dev,checked_path(root,source_path).stat().st_ino)
-                for source_path in source_paths), 'A source or its original cannot certify its own absorption')
-        require(digest(raw) == target['sha256'], 'Target version changed; reread affected work')
-        require(nonempty(target.get('anchor')) and target['anchor'] in
-                raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n'), 'Target anchor is missing')
+        _validate_target(root, record, target)
     judgments = meta.get('judgments')
     require(isinstance(judgments, list), 'judgments must be a list')
     require(bool(judgments) or nonempty(meta.get('no_judgment_reason')), 'Explain when no judgment is affected')
@@ -263,7 +322,14 @@ def _new_shape(record: dict) -> None:
     for judgment in meta.get('judgments',[]):
         require(isinstance(judgment,dict) and not set(judgment)-{'id','basis_sha256','span','disposition','before','after','reason','next_action'}, 'Unknown judgment fields')
     for target in record.get('targets',[]):
-        require(isinstance(target,dict) and not set(target)-{'path','sha256','anchor','evidence_snapshot'}, 'Unknown target fields')
+        require(isinstance(target,dict) and not set(target)-{'path','sha256','anchor','evidence_snapshot','scope','start_marker','end_marker'}, 'Unknown target fields')
+        scope = target.get('scope', 'file')
+        require(isinstance(scope, str) and scope in TARGET_SCOPES, 'Invalid target scope; expected file, quote, or block')
+        if scope == 'block':
+            _target_marker(target, 'start_marker')
+            _target_marker(target, 'end_marker')
+        else:
+            require('start_marker' not in target and 'end_marker' not in target, 'Target markers require scope="block"')
 
 
 def register(root: Path, record: dict, expected: str) -> dict:
@@ -456,12 +522,29 @@ def context_notice(root: Path) -> tuple[str, dict]:
     return notice, view
 
 
+def _target_version_binding(raw: bytes | None, ref: dict) -> str:
+    if not ref.get('sha256') or raw is None:
+        return 'unknown'
+    try:
+        actual_sha, searchable = _compute_target_digest(raw, ref)
+    except READ_ERRORS:
+        return 'stale'
+    if actual_sha != ref['sha256']:
+        return 'stale'
+    anchor = ref.get('anchor')
+    if ref.get('scope', 'file') != 'file' and (not nonempty(anchor) or _normalize_newlines(anchor) not in searchable):
+        return 'stale'
+    return 'current'
+
+
 def trace(root: Path, path: str, receipt_id: str | None = None, limit: int = 12) -> dict:
     relative(path)
     require(type(limit) is int and 1 <= limit <= 100, 'Trace limit must be 1..100')
     try:
-        actual = digest(read_bytes(root, path))
+        raw_bytes = read_bytes(root, path)
+        actual = digest(raw_bytes)
     except FileNotFoundError:
+        raw_bytes = None
         actual = None
     data, version = load(root)
     matches = []
@@ -473,8 +556,10 @@ def trace(root: Path, path: str, receipt_id: str | None = None, limit: int = 12)
         parents = source.get('derived_from', [])
         require(isinstance(parents,list) and all(isinstance(p,dict) for p in parents), 'Invalid parent references')
         refs = [('source',source), *[('target',t) for t in record.get('targets',[])], *[('parent',p) for p in parents]]
-        roles = [{'role':role,'version_binding':'unknown' if not ref.get('sha256') or actual is None else
-                  'current' if ref['sha256']==actual else 'stale'}
+        roles = [{'role':role,'version_binding':
+                  _target_version_binding(raw_bytes, ref) if role == 'target' else
+                  ('unknown' if not ref.get('sha256') or actual is None else
+                   'current' if ref['sha256']==actual else 'stale')}
                  for role,ref in refs if isinstance(ref,dict) and ref.get('path')==path]
         if roles:
             meta = record.get('continuity', {})

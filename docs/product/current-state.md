@@ -1,13 +1,39 @@
 # FlowGrid Current State
 
-Last updated: 2026-11-17
+Last updated: 2026-12-08
 Primary branch: `master`
 Current code version: `v0.4.0a1`
 Current stage: `v0.4 prerelease validation`
 
 ## Latest Source Changes
 
-The current local task-aware-context iteration builds on merged PR #63 at
+The current candidate builds on merged PR #64 at `5038bd9` and addresses three
+real-ledger operational gaps without weakening approval or evidence boundaries:
+
+- **Scoped target continuity bindings** (`src/flg/core/source_receipts.py`):
+  processing receipt `targets[]` now support opt-in `scope: "quote"` (unique
+  anchor hash) and `scope: "block"` (unique single-line `start_marker` /
+  `end_marker` block hash with anchor check) alongside the default
+  `scope: "file"` full-file hash. Reverse lookup (`source trace`) evaluates
+  scoped targets accurately. Editing unrelated sections in a live work ledger
+  no longer triggers false target drift while any change to the bound quote or
+  block still requires review.
+- **Archive-aware decision relations** (`src/flg/core/relations.py`,
+  `src/flg/commands/doctor.py`, `src/flg/commands/trace.py`): active relations
+  pointing to archived IDs present in `DECISIONS-ARCHIVE.md` are reported as
+  informational archived references rather than broken `unknown_target` errors
+  and are labeled `(archived)` in `flg trace`. Archived decisions are never
+  revived as active truth, symlinked archives are ignored, and genuinely unknown
+  targets still fail `doctor --strict`.
+- **Live formal ledger summary in `flg status`** (`src/flg/cli.py`): `status`
+  now prints read-only formal decision counts and status breakdown directly from
+  `DECISIONS.md` (plus archive count when `DECISIONS-ARCHIVE.md` exists).
+
+Local verification passes 882 tests with two native-Windows-only skips,
+`scripts/check_current_state.py`, and forced source-tree `scripts/smoke_test.py`
+(`FLOWGRID_SMOKE_SOURCE=1`). Native CI remains the merge gate.
+
+The task-aware-context iteration merged in PR #64 (`5038bd9`) builds on PR #63 at
 `df919cb`. Explicit Resume `--query` selects task-related older decisions using
 bounded lexical matches, separates non-current history and links reversal cues
 to source review. Query output never grants authority or writes decision state.
